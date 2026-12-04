@@ -53,7 +53,7 @@ mcp==2.2.0
 mcp-types==2.2.0
 mdurl==0.1.2
 opack2==0.0.1
-opentelemetry-api==1.45.1
+opentelemetry-api==1.45.2
 packaging==26.3
 parameter-decorators==0.0.2
 parso==0.8.7
