@@ -75,22 +75,43 @@ def device_info(device):
     return info
 
 
+_device_ids = {}
+
+
+def usb_device_id(udid, refresh=False):
+    if refresh or udid not in _device_ids:
+        _device_ids.pop(udid, None)
+        device = next((d for d in list_usb() if d['SerialNumber'] == udid), None)
+        if device is None:
+            raise DeviceError('The phone is offline')
+        _device_ids[udid] = device['DeviceID']
+    return _device_ids[udid]
+
+
+def connect_wda(udid, device_id):
+    try:
+        return connect(device_id, 8100)
+    except DeviceError:
+        current = usb_device_id(udid, refresh=True)
+        if current == device_id:
+            raise
+        return connect(current, 8100)
+
+
 class UsbHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, device_id):
+    def __init__(self, udid, device_id):
         super().__init__('localhost', 8100, timeout=25)
+        self.udid = udid
         self.device_id = device_id
 
     def connect(self):
-        self.sock = connect(self.device_id, 8100)
+        self.sock = connect_wda(self.udid, self.device_id)
         self.sock.settimeout(self.timeout)
 
 
 @measured_wda
 def wda_request(udid, method, path, body=None, *, binary=False, content_type=None, timeout=25):
-    device = next((d for d in list_usb() if d['SerialNumber'] == udid), None)
-    if device is None:
-        raise DeviceError('The phone is offline')
-    connection = UsbHTTPConnection(device['DeviceID'])
+    connection = UsbHTTPConnection(udid, usb_device_id(udid))
     connection.timeout = timeout
     try:
         connection.request(method, path, body=body if binary else (json.dumps(body) if body is not None else None),
