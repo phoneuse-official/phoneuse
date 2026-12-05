@@ -5,6 +5,8 @@ import plistlib
 import re
 import socket
 import struct
+import threading
+import time
 from .timing import measured_wda
 
 
@@ -33,10 +35,7 @@ def mux_request(payload):
         sock.connect('/var/run/usbmuxd')
         body = plistlib.dumps({"ProgName": "phoneuse-local", "ClientVersionString": "1.0", **payload})
         sock.sendall(struct.pack('<IIII', len(body) + 16, 1, 8, 1) + body)
-        length, _, _, _ = struct.unpack('<IIII', read_exact(sock, 16))
-        if not 16 <= length <= 4 * 1024 * 1024:
-            raise DeviceError("USB returned invalid data")
-        return sock, plistlib.loads(read_exact(sock, length - 16))
+        return sock, read_mux_message(sock)
     except Exception:
         sock.close()
         raise
@@ -75,17 +74,89 @@ def device_info(device):
     return info
 
 
-_device_ids = {}
+class DeviceIdCache:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.ids = {}
+        self.live = False
+        self.generation = 0
+        self.listener = None
+
+    def get(self, udid):
+        with self.lock:
+            return self.ids.get(udid) if self.live else None
+
+    def put(self, udid, device_id, generation):
+        with self.lock:
+            if self.live and generation == self.generation:
+                self.ids[udid] = device_id
+
+    def snapshot(self):
+        with self.lock:
+            return self.generation
+
+    def reset(self, live):
+        with self.lock:
+            self.ids.clear()
+            self.generation += 1
+            self.live = live
+
+    def ensure_listener(self):
+        with self.lock:
+            if self.listener is not None and self.listener.is_alive():
+                return
+            self.listener = threading.Thread(target=self.listen_forever, name='usbmuxd-listen', daemon=True)
+            self.listener.start()
+
+    def listen_forever(self):
+        while True:
+            try:
+                sock, result = mux_request({"MessageType": "Listen"})
+            except (OSError, ValueError, DeviceError):
+                time.sleep(2)
+                continue
+            try:
+                self.listen(sock, result)
+            finally:
+                sock.close()
+            time.sleep(2)
+
+    def listen(self, sock, result):
+        if result.get('Number') != 0:
+            return
+        sock.settimeout(None)
+        self.reset(live=True)
+        try:
+            while True:
+                read_mux_message(sock)
+                self.reset(live=True)
+        except (OSError, ValueError, DeviceError):
+            pass
+        finally:
+            self.reset(live=False)
+
+
+_device_ids = DeviceIdCache()
+
+
+def read_mux_message(sock):
+    length, _, _, _ = struct.unpack('<IIII', read_exact(sock, 16))
+    if not 16 <= length <= 4 * 1024 * 1024:
+        raise DeviceError("USB returned invalid data")
+    return plistlib.loads(read_exact(sock, length - 16))
 
 
 def usb_device_id(udid, refresh=False):
-    if refresh or udid not in _device_ids:
-        _device_ids.pop(udid, None)
-        device = next((d for d in list_usb() if d['SerialNumber'] == udid), None)
-        if device is None:
-            raise DeviceError('The phone is offline')
-        _device_ids[udid] = device['DeviceID']
-    return _device_ids[udid]
+    _device_ids.ensure_listener()
+    cached = None if refresh else _device_ids.get(udid)
+    if cached is not None:
+        return cached
+    generation = _device_ids.snapshot()
+    device = next((d for d in list_usb() if d['SerialNumber'] == udid), None)
+    if device is None:
+        raise DeviceError('The phone is offline')
+    _device_ids.put(udid, device['DeviceID'], generation)
+    return device['DeviceID']
 
 
 def connect_wda(udid, device_id):

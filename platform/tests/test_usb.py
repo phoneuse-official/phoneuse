@@ -1,4 +1,6 @@
+import plistlib
 import socket
+import struct
 
 import pytest
 
@@ -27,7 +29,7 @@ def mux(monkeypatch):
         state['peers'].append(peer)
         return ours
 
-    monkeypatch.setattr(usb, '_device_ids', {})
+    usb._device_ids.reset(live=True)
     monkeypatch.setattr(usb, 'list_usb', list_usb)
     monkeypatch.setattr(usb, 'connect', connect)
     yield state
@@ -76,3 +78,52 @@ def test_unknown_phone_is_offline_without_connecting(mux):
     with pytest.raises(usb.DeviceError, match='offline'):
         usb.wda_request('other-device', 'GET', '/status')
     assert mux['connects'] == []
+
+
+def test_lookup_is_not_cached_without_a_live_listener(mux):
+    usb._device_ids.reset(live=False)
+    usb.wda_request('synthetic-device', 'GET', '/status')
+    usb.wda_request('synthetic-device', 'GET', '/status')
+    assert mux['listed'] == 2
+
+
+def mux_message(payload):
+    body = plistlib.dumps(payload)
+    return struct.pack('<IIII', len(body) + 16, 1, 8, 1) + body
+
+
+def test_mux_events_and_daemon_loss_drop_cached_ids(mux):
+    cache = usb._device_ids
+    ours, daemon = socket.socketpair()
+    seen = []
+    original_reset = cache.reset
+
+    def reset(live):
+        original_reset(live)
+        seen.append(live)
+        if len(seen) == 1:
+            cache.put('synthetic-device', 1, cache.snapshot())
+            daemon.sendall(mux_message({'MessageType': 'Attached', 'DeviceID': 1}))
+        elif len(seen) == 2:
+            assert cache.get('synthetic-device') is None
+            cache.put('synthetic-device', 1, cache.snapshot())
+            daemon.close()
+
+    cache.reset = reset
+    try:
+        cache.listen(ours, {'Number': 0})
+    finally:
+        ours.close()
+    assert seen == [True, True, False]
+    assert cache.get('synthetic-device') is None
+    usb.wda_request('synthetic-device', 'GET', '/status')
+    usb.wda_request('synthetic-device', 'GET', '/status')
+    assert mux['listed'] == 2
+
+
+def test_lookup_started_before_an_event_is_not_cached(mux):
+    cache = usb._device_ids
+    generation = cache.snapshot()
+    cache.reset(live=True)
+    cache.put('synthetic-device', 1, generation)
+    assert cache.get('synthetic-device') is None
