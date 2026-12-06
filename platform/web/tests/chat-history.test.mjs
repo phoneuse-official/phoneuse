@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import ts from 'typescript';
+import {addTaskToConversation,createConversation,historyScope,loadChatHistory,reconcileTasks,saveChatHistory} from '../app/chat-history.ts';
 
-const source=await readFile(new URL('../app/chat-history.ts',import.meta.url),'utf8');
-const javascript=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
-const {addTaskToConversation,createConversation,historyScope,loadChatHistory,reconcileTasks,saveChatHistory}=await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`);
 const task={id:'mock-task',device_id:'mock-device',task:'Read the page',status:'running',created:2};
 
 function storage(){
