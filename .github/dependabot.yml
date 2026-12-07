@@ -7,6 +7,16 @@ updates:
     groups:
       python:
         patterns: ['*']
+    ignore:
+      # apple-compress 0.2.3 requires loguru<0.8.0
+      - dependency-name: loguru
+        versions: ['>=0.8.0']
+      # pyimg4 0.8.9 requires asn1<3.0.0
+      - dependency-name: asn1
+        versions: ['>=3.0.0']
+      # pymobiledevice3 11.69.1 requires qh3<2
+      - dependency-name: qh3
+        versions: ['>=2.0.0']
   - package-ecosystem: npm
     directory: /platform/web
     schedule:
