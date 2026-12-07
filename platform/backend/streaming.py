@@ -5,7 +5,7 @@ import socket
 import threading
 import time
 
-from .usb import DeviceError, connect, list_usb
+from .usb import DeviceError, connect_usb_device, usb_device_id
 from .service import controller
 from .native_capture import binding_for, frames as native_frames
 
@@ -77,9 +77,7 @@ class FrameSource:
     def _run(self):
         response = None
         try:
-            device = next((d for d in list_usb() if d['SerialNumber'] == self.device), None)
-            if not device:
-                raise DeviceError('The phone is offline')
+            device_id = usb_device_id(self.device)
             if self.native_target:
                 try:
                     for frame in native_frames(self.device,self.native_target,self.stopped):
@@ -90,7 +88,7 @@ class FrameSource:
                     self.transport='wda-mjpeg'
 
             try:
-                sock = connect(device['DeviceID'], 9100)
+                sock = connect_usb_device(self.device, device_id, 9100)
                 self.socket = sock
                 if self.stopped.is_set():
                     return

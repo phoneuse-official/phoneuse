@@ -159,14 +159,14 @@ def usb_device_id(udid, refresh=False):
     return device['DeviceID']
 
 
-def connect_wda(udid, device_id):
+def connect_usb_device(udid, device_id, port):
     try:
-        return connect(device_id, 8100)
+        return connect(device_id, port)
     except DeviceError:
         current = usb_device_id(udid, refresh=True)
         if current == device_id:
             raise
-        return connect(current, 8100)
+        return connect(current, port)
 
 
 class UsbHTTPConnection(http.client.HTTPConnection):
@@ -176,7 +176,7 @@ class UsbHTTPConnection(http.client.HTTPConnection):
         self.device_id = device_id
 
     def connect(self):
-        self.sock = connect_wda(self.udid, self.device_id)
+        self.sock = connect_usb_device(self.udid, self.device_id, 8100)
         self.sock.settimeout(self.timeout)
 
 

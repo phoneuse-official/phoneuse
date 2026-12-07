@@ -15,7 +15,7 @@ from .config import setting
 from .targeting import Target, selectors, predicate, INPUT_TYPES
 from .inventory import inventory as device_cache
 from .native_capture import binding_for
-from .usb import DeviceError, device_info, list_usb, wda_request
+from .usb import DeviceError, device_info, usb_device_id, wda_request
 
 STATE = Path(setting('STATE_DIR') or Path(__file__).resolve().parents[1] / '.state')
 STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -137,8 +137,7 @@ class Controller:
     def acquire(self, owner, device, seconds=300):
         if not allowed(owner, device):
             raise PermissionError('This API key cannot access this phone')
-        if not any(d['SerialNumber'] == device for d in list_usb()):
-            raise DeviceError('The phone is offline')
+        usb_device_id(device)
         with database() as db:
             db.execute('BEGIN IMMEDIATE')
             current = db.execute('SELECT * FROM leases WHERE device=?', (device,)).fetchone()
