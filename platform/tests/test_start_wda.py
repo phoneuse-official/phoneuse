@@ -2,13 +2,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from click import unstyle
+
 
 def cli_help(*args):
     result = subprocess.run(
         [sys.executable, *args, '--help'], capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
+    return unstyle(result.stdout)
 
 
 def test_wda_launcher_imports_with_installed_dependencies():
