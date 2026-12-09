@@ -17,6 +17,8 @@ All notable changes are listed here. This project is an experimental developer p
   Accepted answers are labeled "Result reported".
 - Tasks allow up to 100 model decisions and 10 minutes (previously 30 decisions and 5 minutes).
 - New setting `PHONEUSE_CODEX_REASONING_EFFORT` (`low` by default).
+- Program steps report a found-but-unusable target as `hidden` (not displayed, often off-screen) or
+  `disabled` (displayed but not enabled) instead of one combined `hidden_or_disabled` reason.
 - A bounded routine for dismissing cookie prompts, and a synthetic evaluation (`python -m evals.outing`).
 - Chat history in the sidebar, scoped to each API key.
 - Guarded phone programs: verified field entry and search submission, with no automatic replay.

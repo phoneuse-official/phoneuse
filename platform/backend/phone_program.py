@@ -78,7 +78,8 @@ otherwise supply expected page text. Visual taps stop if the screenshot changed 
 Use known app navigation labels or observed labels; a missing/ambiguous target stops the program.
 Do not run a chain whose next action needs interpretation of the preceding result.
 An unmet condition returns needs_replan and a fresh page. Re-plan from that page.
-A hidden or disabled target is not evidence that it obscures the screen. Ignore irrelevant
+A hidden target was found but is not displayed, often because it is scrolled off-screen;
+a disabled target is displayed but not yet enabled. Neither is evidence that it obscures the screen. Ignore irrelevant
 failed controls and use current task-relevant targets, scroll, or an authorized alternate route.
 Screen records are selected across the complete tree; text_clipped labels are not exact selectors.
 A failed mutation stops the task; never replay it. Read the returned page before reporting results.
@@ -163,12 +164,15 @@ def resolve(phone, step, input_step=False, target=None):
         return None,found['reason']
     if not found['count']:return None,'missing'
     if found['count']>12:return None,'ambiguous'
-    eligible=[];reason='hidden_or_disabled'
+    eligible=[];reason='hidden'
     for candidate in found['elements']:
         attrs=candidate.get('attributes',{})
         state=attrs if 'displayed' in attrs and 'enabled' in attrs else phone.execute(
             {'action':'element_state',**handle(candidate)})
-        if state.get('displayed') is not True or state.get('enabled') is not True:continue
+        if state.get('displayed') is not True:continue
+        if state.get('enabled') is not True:
+            if reason=='hidden':reason='disabled'
+            continue
         if input_step:
             if 'type' in attrs:
                 if attrs['type'] not in INPUT_TYPES:
@@ -345,7 +349,7 @@ def execute(phone, params, progress=lambda **kw:None, available_apps=None):
             deadline=t+step.timeout_ms/1000
             while True:
                 target,reason=focus_editor(phone,step) if step.action in ('focus_search','search') else resolve(phone,step,input_step)
-                if target or step.action!='wait_target' or reason not in ('missing','hidden_or_disabled') or time.monotonic()>=deadline:break
+                if target or step.action!='wait_target' or reason not in ('missing','hidden','disabled') or time.monotonic()>=deadline:break
                 time.sleep(.15)
             if target is None:
                 steps.append({'action':step.action,'ok':False,'reason':reason,'seconds':round(time.monotonic()-t,3)})

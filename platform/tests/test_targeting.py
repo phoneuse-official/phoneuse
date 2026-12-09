@@ -176,6 +176,45 @@ def test_wait_target_can_wait_for_a_delayed_control(monkeypatch):
     assert execute(Phone(),{'steps':[{'action':'wait_target','query':'Ready'}]})['status']=='completed'
 
 
+@pytest.mark.parametrize('states,reason',[
+    ([(False,True)],'hidden'),
+    ([(True,False)],'disabled'),
+    ([(False,True),(True,False)],'disabled'),
+    ([(True,False),(False,False)],'disabled'),
+])
+def test_unusable_match_reports_hidden_or_disabled_separately(states,reason):
+    class Phone:
+        calls=[]
+        def execute(self,params):
+            self.calls.append(params)
+            if params['action']=='find_elements':
+                found=[candidate({**ATTRS,'displayed':shown,'enabled':enabled},ident=f'target{i}')
+                       for i,(shown,enabled) in enumerate(states)]
+                return {'count':len(found),'elements':found}
+            if params['action']=='source_fast':return {'tree':'Home'}
+            raise AssertionError(params)
+    phone=Phone()
+    result=execute(phone,{'steps':[{'action':'click_target','query':'Search'}]})
+    assert result['status']=='needs_replan'
+    assert result['steps'][0]['reason']==reason
+    assert not any(c['action']=='element_click' for c in phone.calls)
+
+
+def test_wait_target_waits_for_a_disabled_control_to_enable(monkeypatch):
+    class Phone:
+        count=0
+        def execute(self,params):
+            if params['action']=='find_elements':
+                self.count+=1
+                return {'count':1,'elements':[candidate({**ATTRS,'enabled':self.count>1})]}
+            if params['action']=='source_fast':return {'tree':'Ready'}
+            raise AssertionError(params)
+    monkeypatch.setattr('backend.phone_program.time.sleep',lambda _:None)
+    phone=Phone()
+    assert execute(phone,{'steps':[{'action':'wait_target','query':'Search'}]})['status']=='completed'
+    assert phone.count==2
+
+
 def test_observation_returns_revision_bound_references_with_one_discovery():
     class Phone:
         rich_targets=True
