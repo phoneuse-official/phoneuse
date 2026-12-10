@@ -2,7 +2,6 @@
 
 Candidates are visual hypotheses, not proof that a control is tappable.
 """
-import io
 import json
 from PIL import Image, ImageDraw
 from .screen_observation import rect
@@ -47,8 +46,8 @@ def score(mask,pattern):
     return 2*p*r/(p+r) if p+r else 0.0
 
 
-def detect(image, ocr_lines=()):
-    original=Image.open(io.BytesIO(image)).convert('RGB'); w,h=original.size
+def detect(original: Image.Image, ocr_lines=()):
+    w,h=original.size
     small=original.resize((320,round(h*320/w)),Image.Resampling.LANCZOS)
     sw,sh=small.size; gray=small.convert('L');pix=gray.load(); patterns=templates()
     results=[]
