@@ -3,7 +3,7 @@ import io
 import json
 from types import SimpleNamespace
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from backend import phone_program
 from backend.ai_runner import check_completion_evidence, prompt_history
 from backend.ocr_observation import OCRObservation
@@ -47,6 +47,29 @@ def test_api_defaults_to_local_ocr_and_keeps_screenshot_sharing_opt_in():
     request=TaskRequest(device_id='synthetic',task='Open a page')
     assert request.screen_mode=='ocr' and request.visual_fallback is False
     assert TaskRequest(device_id='synthetic',task='Open a page',screen_mode='accessibility').screen_mode=='accessibility'
+
+
+def test_observation_decodes_one_frame_for_icons_and_color_hints(monkeypatch):
+    phone=Phone();phone.ocr.binary='/fake'
+    image=Image.new('RGB',(400,800),'white');draw=ImageDraw.Draw(image)
+    draw.line([(350,30),(375,55)],fill='black',width=4)
+    draw.line([(375,30),(350,55)],fill='black',width=4)
+    draw.rectangle((40,160,79,239),fill='blue')
+    data=io.BytesIO();image.save(data,format='PNG');phone.image=data.getvalue()
+    box=[.1,.2,.2,.3]
+    monkeypatch.setattr('backend.ocr_observation.screen_ocr.recognize',lambda *args:{
+        'lines':[{'text':'Open','box':box,'words':[{'text':'Open','box':box}]}], 'total_ms':2})
+    original_open=Image.open;opens=[]
+    def open_image(*args,**kwargs):
+        opens.append(True)
+        return original_open(*args,**kwargs)
+    monkeypatch.setattr(Image,'open',open_image)
+
+    page=phone.ocr.observe()
+
+    assert page['ocr_targets'][0]['blue_text_hint']
+    assert any(target.get('kind')=='icon' and target['text']=='close' for target in page['ocr_targets'])
+    assert len(opens)==2  # Header validation, then one pixel decode.
 
 
 def test_changed_screenshot_prevents_ocr_tap(monkeypatch):

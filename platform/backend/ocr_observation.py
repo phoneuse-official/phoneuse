@@ -44,11 +44,11 @@ class OCRObservation:
             self.temp=tempfile.TemporaryDirectory(prefix='phoneuse-ocr-worker-')
             self.binary=screen_ocr.build(Path(self.temp.name)/'ocr-screen')
         frame=self.frame();result=screen_ocr.recognize(frame['png'],self.binary)
-        icons=detect(frame['png'],result['lines'])
-        if not result['lines'] and not icons:raise NoOCRContent('OCR found no text or icons')
-        revision=secrets.token_hex(16);targets={};rows=[];visible=[]
         with Image.open(io.BytesIO(frame['png'])) as source:
             pixels=source.convert('RGB')
+        icons=detect(pixels,result['lines'])
+        if not result['lines'] and not icons:raise NoOCRContent('OCR found no text or icons')
+        revision=secrets.token_hex(16);targets={};rows=[];visible=[]
         def blue_hint(box):
             x1,y1,x2,y2=box;w,h=frame['pixels']
             crop=pixels.crop((int(x1*w),int(y1*h),max(int(x1*w)+1,int(x2*w)),max(int(y1*h)+1,int(y2*h))))

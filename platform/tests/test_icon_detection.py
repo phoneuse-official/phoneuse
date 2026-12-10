@@ -1,5 +1,3 @@
-import io
-
 import pytest
 from PIL import Image, ImageDraw
 from backend.icon_detection import detect
@@ -17,7 +15,7 @@ def fixture(kind, dark=False):
         d.ellipse((20,30,40,50),outline=fg,width=4);d.line([(38,48),(48,58)],fill=fg,width=4)
     elif kind=='menu':
         for y in (30,40,50):d.line([(20,y),(50,y)],fill=fg,width=4)
-    data=io.BytesIO();im.save(data,format='PNG');return data.getvalue()
+    return im
 
 
 @pytest.mark.parametrize('kind',['back','close','search','menu'])
