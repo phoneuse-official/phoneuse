@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .targeting import Target, INPUT_TYPES, CONTROL_TYPES
 from .usb import DeviceError
-from .screen_observation import priority, terms
+from .screen_observation import priority, rect, terms
 from .ocr_observation import NoOCRContent
 
 class Step(BaseModel):
@@ -79,6 +79,7 @@ Use known app navigation labels or observed labels; a missing/ambiguous target s
 Do not run a chain whose next action needs interpretation of the preceding result.
 An unmet condition returns needs_replan and a fresh page. Re-plan from that page.
 A hidden target was found but is not displayed, often because it is scrolled off-screen;
+offscreen=below/above/left/right says which side of the screen it lies beyond (below: swipe up to reveal it);
 a disabled target is displayed but not yet enabled. Neither is evidence that it obscures the screen. Ignore irrelevant
 failed controls and use current task-relevant targets, scroll, or an authorized alternate route.
 Screen records are selected across the complete tree; text_clipped labels are not exact selectors.
@@ -142,7 +143,7 @@ def handle(candidate):
     return {key:candidate[key] for key in ('session_id','element_id')}
 
 
-def resolve(phone, step, input_step=False, target=None):
+def resolve(phone, step, input_step=False, target=None, hidden=None):
     target=target or step.target
     if target and target.ref:
         refs=getattr(phone,'target_refs',None)
@@ -169,7 +170,9 @@ def resolve(phone, step, input_step=False, target=None):
         attrs=candidate.get('attributes',{})
         state=attrs if 'displayed' in attrs and 'enabled' in attrs else phone.execute(
             {'action':'element_state',**handle(candidate)})
-        if state.get('displayed') is not True:continue
+        if state.get('displayed') is not True:
+            if hidden is not None:hidden.append(rect(state))
+            continue
         if state.get('enabled') is not True:
             if reason=='hidden':reason='disabled'
             continue
@@ -184,6 +187,23 @@ def resolve(phone, step, input_step=False, target=None):
         eligible.append(candidate)
     if len(eligible)>1:return None,'ambiguous'
     return (eligible[0],None) if eligible else (None,reason)
+
+
+def offscreen(bounds, page, phone):
+    """Side of the screen every hidden match lies beyond, from geometry already observed."""
+    viewport=page.get('viewport')
+    if not viewport:
+        frame=getattr(getattr(phone,'ocr',None),'current',None) or {}
+        viewport=rect({'x':0,'y':0,**frame['size']}) if isinstance(frame.get('size'),dict) else None
+    if not viewport or not bounds or None in bounds:return None
+    sides=set()
+    for b in bounds:
+        side=[name for name,outside in (('above',b['y']+b['height']<=viewport['y']),
+            ('below',b['y']>=viewport['y']+viewport['height']),('left',b['x']+b['width']<=viewport['x']),
+            ('right',b['x']>=viewport['x']+viewport['width'])) if outside]
+        if len(side)!=1:return None
+        sides.update(side)
+    return sides.pop() if len(sides)==1 else None
 
 
 def active_editor(phone):
@@ -285,7 +305,7 @@ def execute(phone, params, progress=lambda **kw:None, available_apps=None):
         return {'status':'needs_replan','steps':[{'action':'launch_app','ok':False,
             'reason':'App ID is not in the installed-app inventory; use a listed app or the installed browser for a website'}],
             'page':screen(phone)}
-    steps=[];status='completed';started=time.monotonic();page=None
+    steps=[];status='completed';started=time.monotonic();page=None;hidden=[]
     for index,step in enumerate(program.steps):
         page=None
         if time.monotonic()-started>45:
@@ -348,7 +368,8 @@ def execute(phone, params, progress=lambda **kw:None, available_apps=None):
             input_step=step.action in ('fill_field','submit_search')
             deadline=t+step.timeout_ms/1000
             while True:
-                target,reason=focus_editor(phone,step) if step.action in ('focus_search','search') else resolve(phone,step,input_step)
+                hidden=[]
+                target,reason=focus_editor(phone,step) if step.action in ('focus_search','search') else resolve(phone,step,input_step,hidden=hidden)
                 if target or step.action!='wait_target' or reason not in ('missing','hidden','disabled') or time.monotonic()>=deadline:break
                 time.sleep(.15)
             if target is None:
@@ -387,6 +408,9 @@ def execute(phone, params, progress=lambda **kw:None, available_apps=None):
         page=observe(phone) if program.steps[-1].action=='read_page' and status=='completed' else screen(phone)
     result={'status':status,'steps':steps,'page':page}
     if status=='needs_replan':
+        if steps and steps[-1].get('reason')=='hidden' and steps[-1]['action']!='run_skill':
+            side=offscreen(hidden,page,phone)
+            if side:steps[-1]['offscreen']=side
         result['guidance']='The failed target is unavailable; this does not prove that a panel blocks the screen. Choose another justified current target or route. Never replay an uncertain mutation.'
         visual=capture_visual(phone)
         if visual is not None:result['visual']=visual

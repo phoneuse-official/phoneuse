@@ -200,6 +200,62 @@ def test_unusable_match_reports_hidden_or_disabled_separately(states,reason):
     assert not any(c['action']=='element_click' for c in phone.calls)
 
 
+@pytest.mark.parametrize('rects,viewport,side',[
+    ([{'x':0,'y':900,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},'below'),
+    ([{'x':0,'y':-60,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},'above'),
+    ([{'x':400,'y':100,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},'right'),
+    ([{'x':0,'y':900,'width':100,'height':40},{'x':0,'y':-60,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},None),
+    ([{'x':0,'y':100,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},None),
+    ([{'x':500,'y':900,'width':100,'height':40}],{'x':0,'y':0,'width':390,'height':844},None),
+    ([{'x':0,'y':900,'width':0,'height':0}],{'x':0,'y':0,'width':390,'height':844},None),
+    ([{'x':0,'y':900,'width':100,'height':40}],None,None),
+])
+def test_hidden_target_reports_offscreen_side_without_extra_device_calls(rects,viewport,side):
+    class Phone:
+        calls=[]
+        def execute(self,params):
+            self.calls.append(params['action'])
+            if params['action']=='find_elements':
+                found=[candidate({**ATTRS,'displayed':False,'rect':r},ident=f'target{i}') for i,r in enumerate(rects)]
+                return {'count':len(found),'elements':found}
+            if params['action']=='source_fast':return {'tree':'Home',**({'viewport':viewport} if viewport else {})}
+            raise AssertionError(params)
+    phone=Phone()
+    result=execute(phone,{'steps':[{'action':'click_target','query':'Search'}]})
+    assert result['steps'][0]['reason']=='hidden'
+    assert result['steps'][0].get('offscreen')==side
+    assert phone.calls==['find_elements','source_fast']
+
+
+def test_hidden_target_side_uses_the_ocr_frame_size():
+    class OCR:
+        disabled=False;current=None
+        def observe(self):
+            self.current={'size':{'width':390,'height':844}}
+            return {'tree':'Home','observation_source':'ocr'}
+        def invalidate(self):self.current=None
+    class Phone:
+        ocr=OCR()
+        def execute(self,params):
+            if params['action']=='find_elements':
+                return {'count':1,'elements':[candidate({**ATTRS,'displayed':False,'rect':{'x':0,'y':1200,'width':100,'height':40}})]}
+            raise AssertionError(params)
+    result=execute(Phone(),{'steps':[{'action':'click_target','query':'Search'}]})
+    assert result['steps'][0]['offscreen']=='below'
+
+
+def test_hidden_target_side_uses_element_state_rect():
+    class Phone:
+        def execute(self,params):
+            if params['action']=='find_elements':return {'count':1,'elements':[candidate({'type':'XCUIElementTypeButton'})]}
+            if params['action']=='element_state':
+                return {**HANDLE,'displayed':False,'enabled':True,'rect':{'x':0,'y':-100,'width':50,'height':40}}
+            if params['action']=='source_fast':return {'tree':'Home','viewport':{'x':0,'y':0,'width':390,'height':844}}
+            raise AssertionError(params)
+    result=execute(Phone(),{'steps':[{'action':'click_target','query':'Search'}]})
+    assert result['steps'][0]['offscreen']=='above'
+
+
 def test_wait_target_waits_for_a_disabled_control_to_enable(monkeypatch):
     class Phone:
         count=0
