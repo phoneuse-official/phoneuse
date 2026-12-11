@@ -266,6 +266,8 @@ def run(task,phone,model,config):
                     if not is_program and config.get('executor')=='program' and action=='swipe':
                         # Observe once locally after a mutation, instead of another model round trip.
                         value={'result':value,'page':phone_program.screen(phone)}
+                        if last_page is not None and phone_program.semantic_page(value['page'])==last_page:
+                            value['page_changed']=False
                 except Exception as exc:
                     dt=time.monotonic()-t;report['device_seconds']+=dt
                     report['actions'].append({'action':action,'ok':False,'seconds':round(dt,3)})
