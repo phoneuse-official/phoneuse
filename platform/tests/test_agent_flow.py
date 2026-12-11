@@ -109,3 +109,44 @@ def test_program_validates_all_steps_before_device_calls():
     with pytest.raises(ValueError):
         execute(phone,{'steps':[{'action':'home'},{'action':'launch_app'}]})
     assert phone.calls==[]
+
+
+def test_program_swipe_reports_when_it_revealed_nothing_new():
+    class ScrollingPhone(FakePhone):
+        def __init__(self):
+            super().__init__()
+            self.trees=iter(['Row 1\nRow 2','Row 3\nRow 4','Row 3\nRow 4'])
+
+        def execute(self, params):
+            if params['action']=='source_fast':
+                self.calls.append(params)
+                return {'tree':next(self.trees)}
+            return super().execute(params)
+
+    swipe={'content':[{'type':'tool_use','id':'swipe','name':'device_action',
+        'input':{'action':'swipe','x':.5,'y':.8,'x2':.5,'y2':.2}}]}
+    results=[]
+
+    class Model:
+        count=0
+
+        def turn(self,messages):
+            self.count+=1
+            if self.count>1:results.append(json.loads(messages[-1]['content'][0]['content']))
+            if self.count==1:return decision([{'action':'read_page'}])
+            if self.count<=3:return swipe
+            return {'content':[{'type':'text','text':'Reached the end of the list'}]}
+
+    phone=ScrollingPhone()
+    report=run('Scroll to the end of the list',phone,Model(),{'executor':'program'})
+    assert report['model_calls']==4
+    assert 'page_changed' not in results[1]
+    assert results[2]['page_changed'] is False
+    assert results[2]['page']['tree']=='Row 3\nRow 4'
+    assert [call['action'] for call in phone.calls]==['source_fast','swipe','source_fast','swipe','source_fast']
+
+
+def test_program_prompt_explains_unchanged_swipes():
+    model=CodexModel.__new__(CodexModel)
+    model.executor='program'
+    assert 'page_changed=false' in model.build_prompt([{'role':'user','content':'Scroll the list'}])

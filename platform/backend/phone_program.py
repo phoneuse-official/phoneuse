@@ -99,7 +99,9 @@ An unverified mutation returns uncertain: stop, do not replay or claim success.
 needs_replan means no uncertain mutation occurred: inspect the fresh page, correct the target
 or dismiss an observed overlay, and try a different justified plan. At most two recovery attempts.
 Define success from the user's request; verify the destination and actual search results before finish.
-Swipes also return a fresh page automatically.
+Swipes also return a fresh page automatically. page_changed=false means the swipe revealed nothing new:
+the content is at its scroll edge or the swipe missed the scrollable region. Do not repeat it; reverse direction,
+swipe inside a different region, or use another route.
 '''
 
 def native_screen(phone):
