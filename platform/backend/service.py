@@ -20,6 +20,13 @@ from .usb import DeviceError, device_info, usb_device_id, wda_request
 STATE = Path(setting('STATE_DIR') or Path(__file__).resolve().parents[1] / '.state')
 STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
 DB = STATE / 'platform.sqlite3'
+# WDA errors scoped to one element or alert; the session itself stays valid.
+SESSION_SAFE_ERRORS = frozenset(('wda: stale element reference', 'wda: no such element',
+                                 'wda: no such alert', 'wda: invalid element state'))
+
+
+class ElementError(DeviceError):
+    pass
 
 
 @contextmanager
@@ -204,9 +211,10 @@ class Controller:
                 return result
             except Exception as exc:
                 # A failed mutation is never replayed automatically.
-                # A stale element invalidates only that handle, not the WDA session.
-                # Recreating a healthy session loses task snapshot settings.
-                if not (isinstance(exc, DeviceError) and str(exc).lower() == 'wda: stale element reference'):
+                # Element and alert errors leave the WDA session healthy, and
+                # recreating it would reset task settings and orphan handles.
+                if not (isinstance(exc, ElementError) or
+                        (isinstance(exc, DeviceError) and str(exc).lower() in SESSION_SAFE_ERRORS)):
                     self.sessions.pop(device, None)
                 error = str(exc)[:200]
                 raise
@@ -238,7 +246,7 @@ class Controller:
         # may refresh an editor before any content change; never replay mutations.
         if action in ('element_state', 'element_click','element_input_state','element_fill','element_submit_search'):
             if self.sessions.get(device) != p['session_id']:
-                raise DeviceError('The element session has expired. Find the element again')
+                raise ElementError('The element session has expired. Find the element again')
             root = '/session/' + quote(p['session_id'], safe='')
             element = root + '/element/' + quote(p['element_id'], safe='')
             displayed = wda_request(device, 'GET', element + '/displayed').get('value')
@@ -304,7 +312,7 @@ class Controller:
                 return {'status':'submitted'}
             if action == 'element_click':
                 if displayed is not True or enabled is not True:
-                    raise DeviceError('The element is hidden or disabled; nothing was tapped')
+                    raise ElementError('The element is hidden or disabled; nothing was tapped')
                 # This is a precheck, not a guarantee against overlays or subsequent UI changes.
                 return wda_request(device, 'POST', element + '/click', {}).get('value')
             rect = wda_request(device, 'GET', element + '/rect').get('value')

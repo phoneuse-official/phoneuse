@@ -29,3 +29,56 @@ def test_lease_acquire_reuses_lookup_until_usb_event(monkeypatch, tmp_path):
     with pytest.raises(usb.DeviceError, match='The phone is offline'):
         controller.acquire(owner, device)
     assert len(lookups) == 2
+
+
+@pytest.fixture
+def scripted_controller(monkeypatch, tmp_path):
+    monkeypatch.setattr(service, 'STATE', tmp_path)
+    monkeypatch.setattr(service, 'DB', tmp_path / 'test.sqlite3')
+    service.initialize()
+    controller = service.Controller()
+    controller.sessions['synthetic-device'] = 'session'
+    monkeypatch.setattr(controller, 'check_lease', lambda owner, device: None)
+    errors = []
+
+    def wda(device, method, path, body=None):
+        if errors:
+            raise errors.pop(0)
+        return {'value': {'displayed': False, 'enabled': True}[path.rsplit('/', 1)[-1]]
+                if '/element/' in path else None}
+
+    monkeypatch.setattr(service, 'wda_request', wda)
+
+    def perform(action, params, error=None):
+        if error:
+            errors.append(error)
+        return controller.perform({'hash': 'test-owner'}, 'synthetic-device', action, params)
+
+    return controller, perform
+
+
+@pytest.mark.parametrize('message', ['WDA: no such alert', 'WDA: no such element',
+                                     'WDA: stale element reference', 'WDA: invalid element state'])
+def test_element_scoped_wda_errors_keep_the_session(scripted_controller, message):
+    controller, perform = scripted_controller
+    with pytest.raises(usb.DeviceError, match=message):
+        perform('alert_text', {}, usb.DeviceError(message))
+    assert controller.sessions['synthetic-device'] == 'session'
+
+
+def test_element_prechecks_keep_the_session(scripted_controller):
+    controller, perform = scripted_controller
+    with pytest.raises(usb.DeviceError, match='hidden or disabled'):
+        perform('element_click', {'session_id': 'session', 'element_id': 'target'})
+    with pytest.raises(usb.DeviceError, match='session has expired'):
+        perform('element_state', {'session_id': 'previous', 'element_id': 'target'})
+    assert controller.sessions['synthetic-device'] == 'session'
+
+
+@pytest.mark.parametrize('error', [usb.DeviceError('WDA: invalid session id'),
+                                   usb.DeviceError('WebDriverAgent is unavailable: ConnectionResetError')])
+def test_session_and_transport_errors_drop_the_session(scripted_controller, error):
+    controller, perform = scripted_controller
+    with pytest.raises(usb.DeviceError):
+        perform('alert_text', {}, error)
+    assert 'synthetic-device' not in controller.sessions
