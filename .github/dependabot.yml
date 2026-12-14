@@ -17,6 +17,9 @@ updates:
       # pymobiledevice3 11.69.1 requires qh3<2
       - dependency-name: qh3
         versions: ['>=2.0.0']
+      # asgiwebdav 2.3.0 requires xmltodict~=1.0.2
+      - dependency-name: xmltodict
+        versions: ['>=1.1.0']
   - package-ecosystem: npm
     directory: /platform/web
     schedule:
