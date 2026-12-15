@@ -3,8 +3,6 @@ import json
 import math
 import re
 import xml.etree.ElementTree as ET
-from bisect import bisect_left, bisect_right
-from itertools import accumulate
 
 INPUTS={'XCUIElementTypeTextField','XCUIElementTypeSearchField','XCUIElementTypeTextView',
         'XCUIElementTypeSecureTextField'}
@@ -68,9 +66,12 @@ def _clip_text(text,task_terms):
     start,negative_length=match
     end=start-negative_length
     if len(folded)!=len(text):
-        offsets=list(accumulate((len(char.casefold()) for char in text),initial=0))
-        start=bisect_right(offsets,start)-1
-        end=bisect_left(offsets,end)
+        offset=original_start=0
+        for original_end,char in enumerate(text,1):
+            offset+=len(char.casefold())
+            if offset<=start:original_start=original_end
+            if offset>=end:break
+        start,end=original_start,original_end
     window=TEXT_LIMIT-6
     start=max(0,(start+end-window)//2)
     if start==0:return prefix+'...'

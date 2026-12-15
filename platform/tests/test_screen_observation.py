@@ -77,6 +77,10 @@ def test_task_match_beyond_clip_boundary_wins_budget_and_remains_visible(suffix)
     assert excerpt.startswith('...') and 'Pistachio' in excerpt
     assert excerpt.endswith('...') == bool(suffix)
     assert excerpt.removeprefix('...').removesuffix('...') in label
+    if suffix:
+        window=494
+        start=label.index('Pistachio')+(len('Pistachio')-window)//2
+        assert excerpt=='...'+label[start:start+window]+'...'
 
 
 @pytest.mark.parametrize('task',['', 'Find pistachio'])
