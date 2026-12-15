@@ -14,6 +14,7 @@ STOP=set('the and for with from that this then only task user current phone app 
          'available based visible evidence verify report before after requested exactly stop '
          'not any other its into through when will can should would have has been are was '
          'add select find give briefly explain do to in of a an or on my at it is'.split())
+TEXT_LIMIT=500
 
 
 def terms(task):
@@ -52,6 +53,32 @@ def priority(attrs,task_terms,viewport=None):
     return score
 
 
+def _clip_text(text,task_terms):
+    prefix=text[:TEXT_LIMIT-3]
+    if not task_terms:return prefix+'...'
+    folded_prefix=prefix.casefold()
+    if any(term in folded_prefix for term in task_terms):
+        return prefix+'...'
+    folded=text.casefold()
+    match=min(((start,-len(term)) for term in task_terms
+        if (start:=folded.find(term))>=0),default=None)
+    if match is None:return prefix+'...'
+    start,negative_length=match
+    end=start-negative_length
+    if len(folded)!=len(text):
+        offset=original_start=0
+        for original_end,char in enumerate(text,1):
+            offset+=len(char.casefold())
+            if offset<=start:original_start=original_end
+            if offset>=end:break
+        start,end=original_start,original_end
+    window=TEXT_LIMIT-6
+    start=max(0,(start+end-window)//2)
+    if start==0:return prefix+'...'
+    if start+window>=len(text)-3:return '...'+text[-(TEXT_LIMIT-3):]
+    return '...'+text[start:start+window]+'...'
+
+
 def summarize(value,limit=20000,task='',viewport=None):
     if isinstance(limit,bool) or not isinstance(limit,int) or limit<256:
         raise ValueError('Screen character budget must be an integer of at least 256')
@@ -61,7 +88,7 @@ def summarize(value,limit=20000,task='',viewport=None):
         # The application frame is in WDA logical coordinates, not screenshot pixels.
         viewport=next((rect(node.attrib) for node in all_nodes
             if node.attrib.get('type',node.tag)=='XCUIElementTypeApplication' and rect(node.attrib)),None)
-    records=[];seen=set();counts={'layout':0,'duplicate':0,'hidden':0,'input_descendants':0}
+    records=[];seen={};counts={'layout':0,'duplicate':0,'hidden':0,'input_descendants':0}
     task_terms=terms(task)
     def visit(node,depth,input_parent=False,hidden_parent=False):
         kind=node.attrib.get('type',node.tag)
@@ -84,14 +111,16 @@ def summarize(value,limit=20000,task='',viewport=None):
             if attrs.get('label')==attrs.get('name'):attrs.pop('label',None)
             if attrs.get('value')==attrs.get('name') and kind not in INPUTS:attrs.pop('value',None)
             if any(attrs.get(key) for key in ('name','label','value')) or kind in CONTROLS or kind=='XCUIElementTypeApplication':
+                score=priority(attrs,task_terms,viewport)
                 for key in ('name','label','value'):
                     text=attrs.get(key)
-                    if isinstance(text,str) and len(text)>500:
-                        attrs[key]=text[:497]+'...';attrs['text_clipped']=True
+                    if isinstance(text,str) and len(text)>TEXT_LIMIT:
+                        attrs[key]=_clip_text(text,task_terms);attrs['text_clipped']=True
                 signature=json.dumps(attrs,sort_keys=True,ensure_ascii=False)
-                if signature in seen:counts['duplicate']+=1
+                if signature in seen:
+                    counts['duplicate']+=1
+                    seen[signature]['score']=max(seen[signature]['score'],score)
                 else:
-                    seen.add(signature)
                     line=' '*min(depth,60)+json.dumps(attrs,ensure_ascii=False,separators=(',',':'))
                     bounds=rect(attrs)
                     inside=intersects(bounds,viewport)
@@ -99,8 +128,9 @@ def summarize(value,limit=20000,task='',viewport=None):
                     if bounds and viewport and inside:
                         center=(bounds['y']+min(bounds['height'],viewport['height'])/2-viewport['y'])/viewport['height']
                         band=max(0,min(3,int(center*4)))
-                    records.append({'line':line,'index':len(records),'score':priority(attrs,task_terms,viewport),
-                        'band':band,'offscreen':inside is False,'kind':kind})
+                    record={'line':line,'index':len(records),'score':score,
+                        'band':band,'offscreen':inside is False,'kind':kind}
+                    records.append(record);seen[signature]=record
         for child in node:visit(child,depth+1,kind in INPUTS,hidden)
     visit(root,0)
     # Round-robin viewport bands prevent an early banner/container from consuming the
