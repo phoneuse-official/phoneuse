@@ -61,6 +61,50 @@ def test_task_relevant_late_control_outranks_unrelated_controls():
     assert 'Choose pantry filter' in page['tree']
 
 
+@pytest.mark.parametrize('suffix',['', ' Additional details'*40])
+def test_task_match_beyond_clip_boundary_wins_budget_and_remains_visible(suffix):
+    root=app()
+    for i in range(8):node(root,'XCUIElementTypeButton',f'Unrelated setting {i}')
+    label='Straße '*90+'Pistachio'+suffix
+    node(root,'XCUIElementTypeButton','Target',label=label)
+    page=compact_source(source(root),limit=850,task='Find pistachio')
+    rows=records(page)
+    target=next(row for row in rows if row['name']=='Target')
+    assert not any(row['name']=='Unrelated setting 7' for row in rows)
+    assert len(page['tree'])<=850
+    excerpt=target['label']
+    assert target['text_clipped'] and len(excerpt)==500
+    assert excerpt.startswith('...') and 'Pistachio' in excerpt
+    assert excerpt.endswith('...') == bool(suffix)
+    assert excerpt.removeprefix('...').removesuffix('...') in label
+
+
+@pytest.mark.parametrize('task',['', 'Find pistachio'])
+def test_short_and_unmatched_long_labels_keep_existing_text(task):
+    root=app()
+    short='Pistachio '+('a'*490)
+    long='Unrelated description '*50
+    prefix_match='Pistachio '+long
+    node(root,'XCUIElementTypeButton','Short',label=short)
+    node(root,'XCUIElementTypeButton','Long',label=long)
+    node(root,'XCUIElementTypeButton','Prefix match',label=prefix_match)
+    rows={row['name']:row for row in records(compact_source(source(root),task=task))}
+    assert rows['Short']['label']==short and 'text_clipped' not in rows['Short']
+    assert rows['Long']['label']==long[:497]+'...' and rows['Long']['text_clipped']
+    assert rows['Prefix match']['label']==prefix_match[:497]+'...'
+
+
+def test_duplicate_excerpts_keep_the_higher_full_text_score():
+    root=app()
+    label='Pistachio '+('Description '*50)
+    for i in range(8):node(root,'XCUIElementTypeButton',f'Pistachio option {i}')
+    node(root,'XCUIElementTypeButton','Target',label=label)
+    node(root,'XCUIElementTypeButton','Target',label=label+'Marzipan')
+    page=compact_source(source(root),limit=850,task='Find pistachio marzipan')
+    assert page['omitted']['duplicate']==1
+    assert [row['label'] for row in records(page) if row['name']=='Target']==[label[:497]+'...']
+
+
 def test_hidden_and_secure_descendants_are_not_model_evidence():
     root=app()
     hidden=node(root,'XCUIElementTypeOther','Hidden overlay',visible='false')
