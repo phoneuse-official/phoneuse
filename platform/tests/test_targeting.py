@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from backend import service
 from backend.ai_runner import compact_source
@@ -308,6 +308,63 @@ class VisualPhone:
         if params['action']=='source_fast':return self.page
         if params['action']=='tap':return None
         raise AssertionError(params)
+
+
+@pytest.mark.parametrize('fallback',['disabled','stable','layout_changed'])
+def test_missing_native_target_can_fall_back_to_guarded_visual_tap(fallback):
+    class SyntheticPhone(VisualPhone):
+        anchor_y=10
+        title='Catalog'
+
+        def execute(self,params):
+            action=params['action']
+            if action=='find_elements':
+                self.calls.append(params)
+                assert params=={'action':'find_elements','query':'Open details'}
+                return {'count':0,'elements':[]}
+            if action=='source_fast':
+                self.calls.append(params)
+                return compact_source({'source':
+                    '<XCUIElementTypeApplication x="0" y="0" width="100" height="200">'
+                    f'<XCUIElementTypeStaticText name="{self.title}" x="10" y="{self.anchor_y}" width="80" height="20"/>'
+                    '</XCUIElementTypeApplication>'})
+            if action=='tap':
+                self.title='Item details'
+            return super().execute(params)
+
+    phone=SyntheticPhone()
+    # The Details control is rendered but has no accessibility node.
+    image=Image.new('RGB',(200,400),'white')
+    draw=ImageDraw.Draw(image)
+    draw.rectangle((40,240,159,319),fill='navy')
+    draw.text((60,260),'Open details',fill='white')
+    output=io.BytesIO();image.save(output,format='PNG')
+    phone.pixels=base64.b64encode(output.getvalue()).decode()
+    phone.vision=VisualTargeting(phone) if fallback!='disabled' else None
+
+    native=execute(phone,{'steps':[{'action':'click_target','query':'Open details'}]})
+    assert native['status']=='needs_replan' and native['steps'][0]['reason']=='missing'
+    assert 'Catalog' in native['page']['tree'] and 'Open details' not in native['page']['tree']
+    assert not any(call['action'] in ('element_click','tap') for call in phone.calls)
+    if fallback=='disabled':
+        assert 'visual' not in native
+        assert not any(call['action']=='screenshot' for call in phone.calls)
+        return
+
+    if fallback=='layout_changed':
+        phone.anchor_y=40
+    visual=execute(phone,{'steps':[{'action':'visual_tap',
+        'observation_id':native['visual']['observation_id'],'box':[.2,.6,.8,.8],
+        'expected':'Item details','timeout_ms':0}]})
+    taps=[call for call in phone.calls if call['action']=='tap']
+    if fallback=='layout_changed':
+        assert visual['status']=='needs_replan'
+        assert visual['steps'][0]['reason']=='screen_layout_changed'
+        assert not taps
+    else:
+        assert visual['status']=='completed' and visual['steps'][0]['ok']
+        assert 'Item details' in visual['page']['tree']
+        assert taps==[{'action':'tap','x':.5,'y':.7}]
 
 
 def test_visual_tap_uses_normalized_box_and_is_consumed_once():
