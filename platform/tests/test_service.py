@@ -82,3 +82,54 @@ def test_session_and_transport_errors_drop_the_session(scripted_controller, erro
     with pytest.raises(usb.DeviceError):
         perform('alert_text', {}, error)
     assert 'synthetic-device' not in controller.sessions
+
+
+def test_new_session_reapplies_task_settings_before_use(scripted_controller, monkeypatch):
+    controller, perform = scripted_controller
+    controller.session_settings['synthetic-device'] = {'shouldUseCompactResponses': False}
+    calls = []
+
+    def wda(device, method, path, body=None):
+        calls.append((method, path, body))
+        if path == '/session':
+            return {'sessionId': 'fresh'}
+        return {'value': 'text'}
+
+    monkeypatch.setattr(service, 'wda_request', wda)
+    controller.sessions.pop('synthetic-device')
+    assert perform('alert_text', {}) == 'text'
+    assert perform('alert_text', {}) == 'text'
+    assert calls == [('POST', '/session', {'capabilities': {'alwaysMatch': {}}}),
+                     ('POST', '/session/fresh/appium/settings', {'settings': {'shouldUseCompactResponses': False}}),
+                     ('GET', '/session/fresh/alert/text', None),
+                     ('GET', '/session/fresh/alert/text', None)]
+
+
+def test_new_session_is_not_cached_when_settings_fail(scripted_controller, monkeypatch):
+    controller, perform = scripted_controller
+    controller.session_settings['synthetic-device'] = {'shouldUseCompactResponses': False}
+
+    def wda(device, method, path, body=None):
+        if path == '/session':
+            return {'sessionId': 'fresh'}
+        raise usb.DeviceError('WDA: invalid argument')
+
+    monkeypatch.setattr(service, 'wda_request', wda)
+    controller.sessions.pop('synthetic-device')
+    with pytest.raises(usb.DeviceError, match='invalid argument'):
+        perform('alert_text', {})
+    assert 'synthetic-device' not in controller.sessions
+
+
+def test_new_session_without_task_settings_changes_nothing(scripted_controller, monkeypatch):
+    controller, perform = scripted_controller
+    paths = []
+
+    def wda(device, method, path, body=None):
+        paths.append(path)
+        return {'sessionId': 'fresh'} if path == '/session' else {'value': None}
+
+    monkeypatch.setattr(service, 'wda_request', wda)
+    controller.sessions.pop('synthetic-device')
+    perform('alert_text', {})
+    assert paths == ['/session', '/session/fresh/alert/text']

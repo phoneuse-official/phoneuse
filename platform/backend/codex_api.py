@@ -63,7 +63,9 @@ class LocalPhone:
             # Only modify settings advertised by this installed official WDA build.
             desired={k:v for k,v in desired.items() if k in settings}
             self.previous_settings={k:settings[k] for k in desired}
-            if desired:service.wda_request(self.device,'POST',self.root+'/appium/settings',{'settings':desired})
+            if desired:
+                service.wda_request(self.device,'POST',self.root+'/appium/settings',{'settings':desired})
+                c.session_settings[self.device]=desired
             self.rich_targets=len(desired)==2
     def execute(self,params):
         self.check();command=Action.model_validate(params)
@@ -91,8 +93,11 @@ class LocalPhone:
             if self.ocr:self.ocr.close()
             if self.previous_settings:
                 with c.lock(self.device):
-                    service.wda_request(self.device,'POST',self.root+'/appium/settings',{'settings':self.previous_settings})
+                    # A session WDA opened after a drop starts from defaults; restore only the live one.
+                    if self.device in c.sessions:
+                        service.wda_request(self.device,'POST',c.session(self.device)+'/appium/settings',{'settings':self.previous_settings})
         finally:
+            c.session_settings.pop(self.device,None)
             try:
                 if self.new_lease:c.release(self.owner,self.device,block_view=False)
             finally:
