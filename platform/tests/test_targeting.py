@@ -423,6 +423,37 @@ def test_task_restores_only_the_wda_settings_it_changed(monkeypatch):
     assert len(writes)==2
 
 
+def test_task_settings_follow_a_session_opened_mid_task(monkeypatch):
+    from contextlib import nullcontext
+    service.initialize()
+    c=service.Controller();c.sessions['synthetic']='first'
+    monkeypatch.setattr(service,'controller',c)
+    for name in ('reserve','acquire','release','unreserve'):
+        monkeypatch.setattr(c,name,lambda *args,**kwargs:None)
+    monkeypatch.setattr(c,'lock',lambda _:nullcontext())
+    defaults={'shouldUseCompactResponses':True,'elementResponseAttributes':'type,label'}
+    live={'first':dict(defaults)}
+    def wda(device,method,path,body=None):
+        if path=='/session':live['second']=dict(defaults);return {'sessionId':'second'}
+        sid=path.split('/')[2]
+        if method=='GET':return {'value':dict(live[sid])}
+        live[sid].update(body['settings']);return {'value':None}
+    monkeypatch.setattr(service,'wda_request',wda)
+    phone=LocalPhone({'hash':'synthetic'},'synthetic','task',threading.Event(),lambda **kw:None)
+    monkeypatch.setattr(phone,'check',lambda:None)
+    phone.acquire()
+    c.sessions.pop('synthetic')
+    root=c.session('synthetic')
+    assert root=='/session/second'
+    assert live['second']=={'shouldUseCompactResponses':False,'elementResponseAttributes':'type,label,rect,enabled,displayed,attribute/name'}
+    phone.close()
+    assert live['second']==defaults
+    assert 'synthetic' not in c.session_settings
+    c.sessions.pop('synthetic')
+    c.session('synthetic')
+    assert live['second']==defaults
+
+
 def test_transport_metrics_are_aggregate_and_do_not_include_phone_data(monkeypatch):
     from backend import usb
     from backend.timing import collect

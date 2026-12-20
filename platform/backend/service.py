@@ -91,6 +91,7 @@ class Controller:
         self.locks = {}
         self.guard = threading.Lock()
         self.sessions = {}
+        self.session_settings = {}
         self.stream_profiles = {}
         self.reservations = {}
         self.device_provider = device_cache.snapshot
@@ -176,6 +177,10 @@ class Controller:
             sid = result.get('sessionId') or result.get('value', {}).get('sessionId')
             if not sid:
                 raise DeviceError('WDA did not return a session ID')
+            # WDA resets settings for every new session; reapply the running task's.
+            if self.session_settings.get(device):
+                wda_request(device, 'POST', '/session/' + quote(sid, safe='') + '/appium/settings',
+                            {'settings': self.session_settings[device]})
             self.sessions[device] = sid
         return '/session/' + quote(self.sessions[device], safe='')
 
